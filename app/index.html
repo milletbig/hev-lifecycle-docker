@@ -69,6 +69,9 @@
         /* 隐藏原生文件输入，仅由“恢复数据”按钮触发，避免出现重复的“选择文件”控件 */
         .file-input-hidden { display: none !important; }
 
+        /* 编辑弹窗：长标签（如“支出金额(元)”）保持单行，避免受字体宽度影响折行 */
+        .edit-record-form .el-form-item__label { white-space: nowrap; }
+
         /* 设置页顶部标题与版本号 */
         .settings-topbar { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; margin: 4px 0 12px; }
         .settings-topbar h3 { margin: 8px 0; }
@@ -854,7 +857,8 @@
         </el-dialog>
 
         <el-dialog v-model="editVisible" title="编辑记录" width="min(560px, 92vw)" :close-on-click-modal="false">
-            <el-form label-width="100px">
+            <!-- 标签区需容纳“支出金额(元)”等带必填星号的较长标签，120px 可避免换行 -->
+            <el-form label-width="120px" class="edit-record-form">
                 <el-form-item label="日期" required>
                     <el-date-picker v-model="editForm.date" type="date" value-format="YYYY-MM-DD" placeholder="选择日期" style="width: 100%;"></el-date-picker>
                 </el-form-item>

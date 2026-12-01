@@ -1,5 +1,23 @@
 # 开发日志
 
+## v1.3.1 · 2026-12-01
+
+### Safari 登录态持久化修复
+
+- 根因：会话 Cookie 仅携带 `Max-Age` 未携带 `Expires`。Safari/WebKit 对仅以 `Max-Age` 声明有效期的 Cookie 兼容性不足，会按会话 Cookie 处理，关闭浏览器即清除；Chrome 等浏览器无此问题。
+- 修复：`sessionCookie()` 在保留 `Max-Age` 的同时补充标准 GMT 格式 `Expires`（退出登录写入 1970 年过去时间），确保勾选“30 天内免登录”后 Safari 重启浏览器仍保留登录态。
+- 复核项：`HttpOnly`、`SameSite=Strict`、`Path=/` 保持原值；服务端长效令牌签名、有效期校验、滑动续期逻辑不变；未使用 localStorage/sessionStorage 保存凭证，Safari ITP 对脚本可写存储的 7 天限制不适用。
+
+### 编辑对话框标签换行修复
+
+- 根因：编辑弹窗表单 `label-width="100px"`，扣除内边距后可用宽度不足以容纳“支出金额(元)”加必填星号，触发换行。
+- 修复：编辑弹窗表单标签宽度调整为 `120px`；对话框宽度仍为 `min(560px, 92vw)`，窄屏下输入区保留足够空间，其他字段布局不变。
+
+### 版本与验证
+
+- 版本号统一更新为 1.3.1：`app.js` 的 `APP_VERSION`、`docker-compose.yml` 镜像标签、`Dockerfile` OCI 版本标签、README 版本示例与镜像标签说明。
+- 验证结果：登录响应 Cookie 同时包含 `Max-Age` 与 `Expires`，浏览器重启后仍保持登录态；退出登录 Cookie 立即失效；编辑弹窗“支出金额(元)”“起始SOC(%)”等标签单行显示，桌面与窄屏均无换行、无溢出；原有登录、图表、记录管理等功能正常。
+
 ## v1.3.0 · 2026-11-27
 
 ### 长效令牌免登录（方案 B）

@@ -176,6 +176,11 @@ function sessionCookie(token, maxAge) {
         'SameSite=Strict',
         'Max-Age=' + maxAge
     ];
+    // Safari/WebKit 对仅携带 Max-Age 的持久化 Cookie 兼容性不足，会退化为会话 Cookie
+    // （关闭浏览器即丢失）；补充标准 GMT 格式的 Expires 保证重启后仍保留
+    parts.push('Expires=' + (maxAge > 0
+        ? new Date(Date.now() + maxAge * 1000).toUTCString()
+        : 'Thu, 01 Jan 1970 00:00:00 GMT'));
     if (COOKIE_SECURE) parts.push('Secure');
     return parts.join('; ');
 }
