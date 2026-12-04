@@ -1,7 +1,7 @@
         const { createApp, ref, reactive, computed, onMounted, nextTick, watch } = Vue;
 
         // 当前运行版本：与镜像标签、Dockerfile OCI 版本保持一致，设置页展示用
-        const APP_VERSION = '1.3.1';
+        const APP_VERSION = '1.4.0';
 
         const app = createApp({
             setup() {
@@ -12,11 +12,8 @@
                 
                 const appSettings = reactive({
                     costUnit: '元/百公里',
-                    fuelUnit: 'L/百公里',
                     maintKm: 10000,
                     maintMonths: 12,
-                    csMode: 'auto',
-                    csDuty: 0.18,
                     role: 'admin',
                     categoryOrderCustom: false,
                     backupIntervalDays: 7
@@ -544,27 +541,17 @@
                         const parsedSet = JSON.parse(savedSettings);
                         if (parsedSet.maintKm === undefined) parsedSet.maintKm = 10000;
                         if (parsedSet.maintMonths === undefined) parsedSet.maintMonths = 12;
-                        // CS 参数一次性迁移：旧版无 csMode 时进入自动模式，旧默认 0.50 改为 0.18
-                        const legacyCsSettings = parsedSet.csMode === undefined;
-                        if (legacyCsSettings) {
-                            parsedSet.csMode = 'auto';
-                            if (parsedSet.csDuty === undefined || Number(parsedSet.csDuty) === 0.50) {
-                                parsedSet.csDuty = 0.18;
-                            }
-                        }
-                        parsedSet.csMode = parsedSet.csMode === 'manual' ? 'manual' : 'auto';
-                        if (parsedSet.csDuty === undefined) parsedSet.csDuty = 0.18;
-                        const savedCsDuty = Number(parsedSet.csDuty);
-                        parsedSet.csDuty = Number.isFinite(savedCsDuty)
-                            ? Math.min(0.60, Math.max(0.05, savedCsDuty))
-                            : 0.18;
                         if (parsedSet.role === undefined) parsedSet.role = 'admin';
                         if (parsedSet.categoryOrderCustom === undefined) parsedSet.categoryOrderCustom = false;
                         if (parsedSet.backupIntervalDays === undefined) parsedSet.backupIntervalDays = 7;
-                        Object.assign(appSettings, parsedSet);
-                        if (legacyCsSettings) {
-                            localStorage.setItem('hev_app_settings', JSON.stringify(appSettings));
-                        }
+                        // 旧备份可能仍携带 fuelUnit / csMode / csDuty，仅保留当前设置项，避免已废弃字段进入运行时状态
+                        if (parsedSet.costUnit !== undefined) appSettings.costUnit = parsedSet.costUnit;
+                        appSettings.maintKm = parsedSet.maintKm;
+                        appSettings.maintMonths = parsedSet.maintMonths;
+                        appSettings.role = parsedSet.role;
+                        appSettings.categoryOrderCustom = parsedSet.categoryOrderCustom;
+                        appSettings.backupIntervalDays = parsedSet.backupIntervalDays;
+                        localStorage.setItem('hev_app_settings', JSON.stringify(appSettings));
                     }
 
                     sortCategories();
@@ -1575,14 +1562,11 @@
                 };
 
                 // =============== 图表逻辑 ===============
-                let gasChart, evChart, costChart, totalEnergyChart, mileageChart;
+                let avgEnergyChart, evChart, costChart, totalEnergyChart, mileageChart;
                 let chartCategoryPie, chartCategoryTrend, chartEvRatio, chartSubCategoryPie; 
-                // 当前图表时间窗内的实际 CS 里程占比（百分比），供设置页与油耗图表副标题展示
-                const gasActualEta = ref(null);
-
                 const initCharts = () => {
-                    if (document.getElementById('chartGas')) {
-                        gasChart = echarts.init(document.getElementById('chartGas'));
+                    if (document.getElementById('chartAvgEnergy')) {
+                        avgEnergyChart = echarts.init(document.getElementById('chartAvgEnergy'));
                         evChart = echarts.init(document.getElementById('chartEv'));
                         totalEnergyChart = echarts.init(document.getElementById('chartTotalEnergy'));
                         costChart = echarts.init(document.getElementById('chartCost'));
@@ -1643,7 +1627,7 @@
                 };
 
                 // 统一图表配色：4 个语义色 + 1 个中性色，固定 Hex，避免渐变与屏幕相关的色彩偏差
-                // 蓝=费用/里程/金额，绿=充电成本/纯电，琥珀=油耗，紫=CS折算/衍生指标，灰=参考线
+                // 蓝=费用/里程/金额，绿=充电成本/纯电，琥珀=平均能耗，紫=衍生指标，灰=参考线
                 const CHART = {
                     blue: '#3B82F6',
                     green: '#10B981',
@@ -1683,10 +1667,10 @@
                     : { text, textStyle: { fontSize: 13 }, ...extra };
 
                 const updateCharts = () => {
-                    if (!gasChart) return;
+                    if (!avgEnergyChart) return;
 
                     // 时间尺度只决定“显示哪些周期”，不改变统计口径：
-                    // 综合费用 / 能耗 = 自购车起累计支出 ÷ 自购车起累计总里程（终身平均）
+                    // 综合费用 / 综合能耗成本 = 自购车起累计支出 ÷ 自购车起累计总里程（终身平均）
                     const windowStart = getWindowStart();
 
                     // 聚合遍历全历史记录；分母为绝对总里程 stat.maxTotal，不做基线扣减
@@ -1694,12 +1678,7 @@
                     // 时间窗只把窗前的周期挡在图表外，它们仍参与累计与差分
                     const windowKey = windowStart ? getPeriodKey(fmtDate(windowStart)) : null;
 
-                    let gasDates = [], gasValues = [], gasTotalValues = [], gasForecastValues = [], gasMeta = [];
-                    let gasAnomalyCount = 0;
-                    let gasWindowHev = 0, gasWindowEv = 0, gasWindowTotal = 0;
-                    // 记录每个点的 CS 是否为实测值：补全只参照实测点，避免估算值互相传染
-                    let gasCsMeasured = [];
-                    let gasCsFilledCount = 0;
+                    let avgEnergyDates = [], avgEnergyValues = [], avgEnergyMeta = [];
                     let evDates = [], evValues = [];
                     let costDates = [], costValues = [];
                     let energyDates = [], energyValues = [];
@@ -1707,14 +1686,12 @@
                     let hevValues = [], evValuesMileage = [];
                     let ratioDates = [], ratioValues = [];
 
-                    const fuelMultiplier = appSettings.fuelUnit === 'L/百公里' ? 100 : 1;
-                    const fuelDigits = appSettings.fuelUnit === 'L/百公里' ? 2 : 4;
+                    // 平均能耗口径：电量按 0.28 L/kWh 折算为等效燃油，再与加油量合并除以累计总里程
+                    const KWH_TO_LITER = 0.28;
+                    // 充电记录未填写 kWh 时，按 1.2 元/kWh 从充电金额估算，保证历史数据可参与累计
+                    const FALLBACK_ELECTRICITY_PRICE = 1.2;
                     const costMultiplier = appSettings.costUnit === '元/百公里' ? 100 : 1;
-                    const csMode = appSettings.csMode === 'manual' ? 'manual' : 'auto';
-                    const csDutyRaw = Number(appSettings.csDuty);
-                    const csDuty = Number.isFinite(csDutyRaw)
-                        ? Math.min(0.60, Math.max(0.05, csDutyRaw))
-                        : 0.18;
+                    let chargeRecordsTotal = 0, chargeRecordsWithKwh = 0, chargeRecordsEstimated = 0;
 
                     // 统一按周期（月 / 季度 / 半年 / 年）聚合展示走势图
                     {
@@ -1726,10 +1703,10 @@
                             const p = getPeriodKey(r.date);
                             if (!periodData[p]) {
                                 periodData[p] = { 
-                                    liters: 0, chargeAmt: 0, totalCost: 0, energyCost: 0,
-                                    fuelCount: 0, negativeLiters: false, fuelAmountOnly: false,
+                                    liters: 0, kwh: 0, kwhEstimated: 0,
+                                    chargeAmt: 0, totalCost: 0, energyCost: 0,
                                     maxHev: -1, maxEv: -1, maxTotal: -1,
-                                    minHev: -1, minEv: -1, minTotal: -1
+                                    minHev: -1, minEv: -1
                                 };
                                 periods.push(p);
                             }
@@ -1740,16 +1717,23 @@
                             // 聚合前显式数值化，杜绝字符串金额被累加为拼接结果
                             const amount = Number(r.amount) || 0;
                             const liters = Number(r.liters) || 0;
+                            const kwh = Number(r.kwh) || 0;
                             const hev = Number(r.hev) || 0;
                             const ev = Number(r.ev) || 0;
                             
                             stat.liters += (r.categoryName === '加油' ? liters : 0);
-                            if (r.categoryName === '加油') {
-                                stat.fuelCount += 1;
-                                if (liters < 0) stat.negativeLiters = true;
-                                if (liters <= 0 && amount > 0) stat.fuelAmountOnly = true;
+                            if (r.categoryName === '充电') {
+                                chargeRecordsTotal += 1;
+                                const chargeAmount = r.recordType === 'income' ? 0 : amount;
+                                if (kwh > 0) {
+                                    stat.kwh += kwh;
+                                    chargeRecordsWithKwh += 1;
+                                } else if (chargeAmount > 0) {
+                                    stat.kwhEstimated += chargeAmount / FALLBACK_ELECTRICITY_PRICE;
+                                    chargeRecordsEstimated += 1;
+                                }
+                                stat.chargeAmt += chargeAmount;
                             }
-                            stat.chargeAmt += (r.categoryName === '充电' ? (r.recordType === 'income' ? 0 : amount) : 0);
                             
                             stat.totalCost += (r.recordType === 'income' ? -amount : amount);
                             if (r.categoryName === '加油' || r.categoryName === '充电') {
@@ -1758,7 +1742,6 @@
 
                             if (validMileage > 0) {
                                 if (stat.maxTotal === -1 || validMileage > stat.maxTotal) stat.maxTotal = validMileage;
-                                if (stat.minTotal === -1 || validMileage < stat.minTotal) stat.minTotal = validMileage;
                             }
                             if (hev > 0 && isMileageValid) {
                                 if (stat.maxHev === -1 || hev > stat.maxHev) stat.maxHev = hev;
@@ -1772,28 +1755,30 @@
 
                         periods = [...new Set(periods)].sort();
                         
-                        let prevMaxHev = -1, prevMaxEv = -1, prevMaxTotal = -1;
+                        let prevMaxHev = -1, prevMaxEv = -1;
                         let cumulativeTotalCost = 0, cumulativeEnergyCost = 0;
+                        let cumulativeLiters = 0, cumulativeKwh = 0, cumulativeKwhEstimated = 0;
 
                         periods.forEach((p, index) => {
                             const stat = periodData[p];
                             cumulativeTotalCost += stat.totalCost;
                             cumulativeEnergyCost += stat.energyCost;
+                            cumulativeLiters += stat.liters;
+                            cumulativeKwh += stat.kwh + stat.kwhEstimated;
+                            cumulativeKwhEstimated += stat.kwhEstimated;
 
-                            let hevDiff = 0, evDiff = 0, totalDiff = 0;
+                            let hevDiff = 0, evDiff = 0;
                             
                             if (index === 0) {
                                 if (stat.maxHev > -1 && stat.minHev > -1) hevDiff = stat.maxHev - stat.minHev;
                                 if (stat.maxEv > -1 && stat.minEv > -1) evDiff = stat.maxEv - stat.minEv;
-                                if (stat.maxTotal > -1 && stat.minTotal > -1) totalDiff = stat.maxTotal - stat.minTotal;
                             } else {
                                 if (stat.maxHev > -1) hevDiff = stat.maxHev - (prevMaxHev > -1 ? prevMaxHev : stat.minHev);
                                 if (stat.maxEv > -1) evDiff = stat.maxEv - (prevMaxEv > -1 ? prevMaxEv : stat.minEv);
-                                if (stat.maxTotal > -1) totalDiff = stat.maxTotal - (prevMaxTotal > -1 ? prevMaxTotal : stat.minTotal);
                             }
 
                             // 时间窗之前的周期只参与累计与差分，不进入图表；
-                            // 窗口首周期因此能拿到上一个周期的里程基准，油耗/充电成本点不再缺失
+                            // 窗口首周期因此能拿到上一个周期的里程基准
                             const inWindow = !windowKey || p >= windowKey;
 
                             if (inWindow && hevDiff + evDiff > 0) {
@@ -1801,58 +1786,6 @@
                                 ratioValues.push(((evDiff / (hevDiff + evDiff)) * 100).toFixed(1));
                             }
 
-                            // 当前时间窗内的实际 CS 里程占比（HEV 里程 ÷ 总里程）
-                            if (inWindow) {
-                                if (totalDiff > 0) {
-                                    gasWindowTotal += totalDiff;
-                                    gasWindowHev += Math.max(0, hevDiff);
-                                } else {
-                                    gasWindowHev += Math.max(0, hevDiff);
-                                    gasWindowEv += Math.max(0, evDiff);
-                                }
-                                if (stat.fuelAmountOnly && stat.liters <= 0) gasAnomalyCount += 1;
-                            }
-
-                            if (inWindow && stat.liters > 0) {
-                                const totalValid = totalDiff > 0;
-                                const hevValid = hevDiff > 0;
-                                const csValid = hevValid && !(totalValid && hevDiff > totalDiff);
-                                const metaHev = Math.max(0, hevDiff);
-                                const metaEv = Math.max(0, evDiff);
-                                const fuelQuality = [];
-
-                                if (totalDiff < 0 || hevDiff < 0 || evDiff < 0) fuelQuality.push('mileageReset');
-                                if (!totalValid) fuelQuality.push('noTotalMileage');
-                                if (!hevValid) fuelQuality.push('noHevMileage');
-                                if (totalValid && hevValid && hevDiff > totalDiff) fuelQuality.push('hevExceedsTotal');
-                                if (stat.fuelCount >= 2) fuelQuality.push('multiRefuel');
-                                if (stat.negativeLiters) fuelQuality.push('negativeLiters');
-
-                                if (!totalValid && !csValid) {
-                                    gasAnomalyCount += 1;
-                                } else {
-                                    const csFuel = csValid ? (stat.liters / hevDiff) * fuelMultiplier : null;
-                                    const etaActual = totalValid
-                                        ? metaHev / totalDiff
-                                        : ((metaHev + metaEv) > 0 ? metaHev / (metaHev + metaEv) : null);
-
-                                    gasDates.push(p);
-                                    gasTotalValues.push(totalValid ? Number(((stat.liters / totalDiff) * fuelMultiplier).toFixed(fuelDigits)) : null);
-                                    gasValues.push(csValid ? Number(csFuel.toFixed(fuelDigits)) : null);
-                                    gasCsMeasured.push(csValid);
-                                    gasForecastValues.push(csMode === 'manual' && csFuel !== null
-                                        ? Number((csFuel * csDuty).toFixed(fuelDigits))
-                                        : null);
-                                    gasMeta.push({
-                                        liters: stat.liters,
-                                        totalDiff: totalValid ? totalDiff : 0,
-                                        hevDiff: metaHev,
-                                        evDiff: metaEv,
-                                        etaActual,
-                                        quality: fuelQuality
-                                    });
-                                }
-                            }
                             if (inWindow && evDiff > 0 && stat.chargeAmt > 0) {
                                 evDates.push(p);
                                 evValues.push(((stat.chargeAmt / evDiff) * costMultiplier).toFixed(2));
@@ -1868,69 +1801,28 @@
                                 totalMileageValues.push(stat.maxTotal);
                                 hevValues.push(stat.maxHev);
                                 evValuesMileage.push(stat.maxEv);
+
+                                // 平均能耗 =（累计加油量 + 累计电量 × 0.28）÷ 累计总里程 × 100
+                                const equivalentLiters = cumulativeLiters + cumulativeKwh * KWH_TO_LITER;
+                                if (equivalentLiters > 0) {
+                                    avgEnergyDates.push(p);
+                                    avgEnergyValues.push(Number(((equivalentLiters / stat.maxTotal) * 100).toFixed(2)));
+                                    avgEnergyMeta.push({
+                                        liters: cumulativeLiters,
+                                        kwh: cumulativeKwh,
+                                        estimatedKwh: cumulativeKwhEstimated,
+                                        totalMileage: stat.maxTotal,
+                                        fuelPer100: Number(((cumulativeLiters / stat.maxTotal) * 100).toFixed(2)),
+                                        kwhPer100: Number(((cumulativeKwh / stat.maxTotal) * 100).toFixed(2)),
+                                        periodLiters: stat.liters,
+                                        periodKwh: stat.kwh + stat.kwhEstimated
+                                    });
+                                }
                             }
 
                             if (stat.maxHev > -1) prevMaxHev = stat.maxHev;
                             if (stat.maxEv > -1) prevMaxEv = stat.maxEv;
-                            if (stat.maxTotal > -1) prevMaxTotal = stat.maxTotal;
                         });
-
-                        const etaBase = gasWindowTotal > 0 ? gasWindowTotal : (gasWindowHev + gasWindowEv);
-                        gasActualEta.value = etaBase > 0 ? (gasWindowHev / etaBase) * 100 : null;
-
-                        // ===== CS 曲线自动补全 =====
-                        // 断续根因：周期内 HEV 里程增量为 0（纯电出行月 / HEV 里程未更新）时，
-                        // CS 分母为 0，原逻辑把该点置为 null，ECharts 在 null 处断线。
-                        // 补全规则：仅对“有加油、有总里程增量、HEV 增量为 0、非里程回退”的周期，
-                        // 用最近实测周期的实际 η 反推 HEV 里程（η 优先就近，其次使用时间窗 η），
-                        // 再按该周期实测加油量计算 CS；无可用 η 参照时保持 null。
-                        // 补全点以空心圆标注并在 Tooltip 说明来源，不参与 η、加油量与异常计数统计。
-                        const csValueOf = (v) => {
-                            const raw = (v && typeof v === 'object') ? v.value : v;
-                            return (raw === null || raw === undefined || raw === '') ? null : Number(raw);
-                        };
-                        const nearestMeasuredEta = (index) => {
-                            for (let step = 1; step <= gasValues.length; step += 1) {
-                                const prevIndex = index - step;
-                                if (prevIndex >= 0 && gasCsMeasured[prevIndex]) {
-                                    const eta = gasMeta[prevIndex] && gasMeta[prevIndex].etaActual;
-                                    if (eta > 0) return eta;
-                                }
-                                const nextIndex = index + step;
-                                if (nextIndex < gasValues.length && gasCsMeasured[nextIndex]) {
-                                    const eta = gasMeta[nextIndex] && gasMeta[nextIndex].etaActual;
-                                    if (eta > 0) return eta;
-                                }
-                            }
-                            return null;
-                        };
-                        const windowEta = gasActualEta.value === null ? null : gasActualEta.value / 100;
-                        for (let i = 0; i < gasValues.length; i += 1) {
-                            if (gasCsMeasured[i]) continue;
-                            const meta = gasMeta[i];
-                            if (!meta || !(meta.liters > 0) || !(meta.totalDiff > 0)) continue;
-                            if (meta.hevDiff > 0) continue;
-                            if (meta.quality.includes('mileageReset')) continue;
-                            const refEta = nearestMeasuredEta(i) ?? windowEta;
-                            if (!(refEta > 0)) continue;
-                            const hevEst = meta.totalDiff * refEta;
-                            const csEst = hevEst > 0 ? (meta.liters / hevEst) * fuelMultiplier : null;
-                            if (csEst === null || !Number.isFinite(csEst) || csEst <= 0) continue;
-                            const rounded = Number(csEst.toFixed(fuelDigits));
-                            gasValues[i] = {
-                                value: rounded,
-                                symbol: 'emptyCircle',
-                                symbolSize: isCompact.value ? 5 : 6,
-                                itemStyle: { color: '#fff', borderColor: CHART.blue, borderWidth: 1.5 }
-                            };
-                            if (csMode === 'manual') {
-                                gasForecastValues[i] = Number((rounded * csDuty).toFixed(fuelDigits));
-                            }
-                            meta.csFilled = true;
-                            meta.csRefEta = refEta;
-                            meta.quality.push('csFilled');
-                            gasCsFilledCount += 1;
-                        }
                     }
 
                     // 饼图 / 分类走势只展示时间窗内的记录；走势曲线的窗口裁剪已在聚合阶段由 windowKey 完成
@@ -2073,158 +1965,78 @@
                         }]
                     });
 
-                    // ===== 油耗分析图表：口径与双轴（GB/T 19753 对标）=====
-                    const fuelUnitText = appSettings.fuelUnit;
-                    const wltcCombined = appSettings.fuelUnit === 'L/百公里' ? 1.98 : 0.0198;
-                    const wltcCs = appSettings.fuelUnit === 'L/百公里' ? 5.3 : 0.053;
-                    const wltcDigits = appSettings.fuelUnit === 'L/百公里' ? 2 : 4;
-                    const wltcText = (v) => {
-                        const text = v.toFixed(wltcDigits);
-                        return text.indexOf('.') >= 0 ? text.replace(/0+$/, '').replace(/\.$/, '') : text;
-                    };
-                    const gasAxisMaxWith = (base, ratio) => (value) => {
+                    // ===== 平均能耗图表：累计口径 =====
+                    const avgEnergySubtext = chargeRecordsTotal > 0
+                        ? `累计口径 · 电 ${KWH_TO_LITER} L/kWh · 电量覆盖 ${chargeRecordsWithKwh}/${chargeRecordsTotal}`
+                            + (chargeRecordsEstimated > 0 ? ` · 估算 ${chargeRecordsEstimated}` : '')
+                        : '累计口径 · 暂无充电记录';
+                    const avgEnergyMaxValue = avgEnergyValues.reduce((max, v) => Math.max(max, Number(v) || 0), 0);
+                    const avgEnergyAxisMax = (value) => {
                         const rawMax = Number(value && value.max);
-                        return Math.max(Number.isFinite(rawMax) ? rawMax : 0, base) * ratio;
+                        const base = Math.max(Number.isFinite(rawMax) ? rawMax : 0, 1.98);
+                        // 向上取整到 0.5 的整数倍，避免坐标轴顶部出现 5.8995 这类长小数
+                        return Math.ceil(base * 1.15 * 2) / 2;
                     };
-                    const gasQualityText = {
-                        mileageReset: '里程回退或重置',
-                        noTotalMileage: '总里程缺失',
-                        noHevMileage: 'HEV里程缺失',
-                        hevExceedsTotal: 'HEV里程大于总里程',
-                        multiRefuel: '周期内多次加油',
-                        negativeLiters: '存在负加油量',
-                        csFilled: 'CS补全（按邻近η估算）'
-                    };
-                    const gasEtaText = gasActualEta.value === null ? '—' : `${gasActualEta.value.toFixed(1)}%`;
-                    const gasEtaMismatch = csMode === 'manual'
-                        && gasActualEta.value !== null
-                        && Math.abs(csDuty * 100 - gasActualEta.value) > 20;
-                    const gasSubtext = [
-                        csMode === 'manual' ? `η=${csDuty.toFixed(2)}（手动）` : `η=${gasEtaText}（自动）`,
-                        `WLTC ${wltcText(wltcCombined)}/${wltcText(wltcCs)}`
-                    ].join(' · ')
-                        + (gasEtaMismatch ? ' · η偏差大' : '')
-                        + (gasCsFilledCount > 0 ? ` · 补全 ${gasCsFilledCount}` : '')
-                        + (gasAnomalyCount > 0 ? ` · 异常 ${gasAnomalyCount}` : '');
-
-                    // 双轴上限与 yAxis.max 保持一致，用于参考线标签的上下自适应
-                    const gasNumericMax = (arr) => arr.reduce((max, v) => {
-                        const n = (v && typeof v === 'object') ? Number(v.value) : Number(v);
-                        return Number.isFinite(n) ? Math.max(max, n) : max;
-                    }, 0);
-                    const gasTotalAxisMax = Math.max(gasNumericMax(gasTotalValues), wltcCombined) * 1.15;
-                    const gasCsAxisMax = Math.max(gasNumericMax(gasValues), wltcCs) * 1.10;
-
-                    const gasSeries = [
-                        {
-                            ...chartPoint,
-                            name: '综合油耗（实际）',
-                            type: 'line',
-                            data: gasTotalValues,
-                            smooth: true,
-                            color: CHART.amber,
-                            lineStyle: { width: 2 },
-                            ...(gasTotalValues.some(v => v !== null) ? {
-                                markLine: {
-                                    silent: true,
-                                    symbol: 'none',
-                                    data: [{
-                                        yAxis: wltcCombined,
-                                        label: refLineLabel(`WLTC综合 ${wltcText(wltcCombined)}`, wltcCombined, gasTotalAxisMax),
-                                        lineStyle: { color: CHART.slate, type: 'dotted' }
-                                    }]
-                                }
-                            } : {})
-                        },
-                        {
-                            ...chartPoint,
-                            name: 'CS油耗（实测代理）',
-                            type: 'line',
-                            data: gasValues,
-                            smooth: true,
-                            color: CHART.blue,
-                            yAxisIndex: 1,
-                            connectNulls: true,
-                            lineStyle: { width: 2 },
-                            ...(gasValues.some(v => v !== null) ? {
-                                markLine: {
-                                    silent: true,
-                                    symbol: 'none',
-                                    data: [{
-                                        yAxis: wltcCs,
-                                        label: refLineLabel(`WLTC馈电 ${wltcText(wltcCs)}`, wltcCs, gasCsAxisMax),
-                                        lineStyle: { color: CHART.slate, type: 'dotted' }
-                                    }]
-                                }
-                            } : {})
-                        }
-                    ];
-                    if (csMode === 'manual') {
-                        gasSeries.push({
-                            ...chartPoint,
-                            name: '综合油耗预测',
-                            type: 'line',
-                            data: gasForecastValues,
-                            smooth: true,
-                            color: CHART.violet,
-                            connectNulls: true,
-                            lineStyle: { type: 'dashed', width: 1.5 }
-                        });
-                    }
-
-                    gasChart.setOption({
+                    avgEnergyChart.setOption({
                         tooltip: {
                             ...chartTooltipBase,
                             trigger: 'axis',
-                            extraCssText: (chartTooltipBase.extraCssText || '') + 'max-width:280px;white-space:normal;',
+                            extraCssText: (chartTooltipBase.extraCssText || '') + 'max-width:300px;white-space:normal;',
                             formatter: (params) => {
                                 if (!params || !params.length) return '';
                                 const idx = params[0].dataIndex;
-                                const meta = gasMeta[idx];
+                                const meta = avgEnergyMeta[idx];
                                 if (!meta) return '';
-                                const fmtFuel = (v) => {
-                                    const raw = (v && typeof v === 'object') ? v.value : v;
-                                    return (raw === null || raw === undefined || raw === '') ? '—' : `${Number(raw).toFixed(fuelDigits)} ${fuelUnitText}`;
-                                };
-                                const fmtKm = (v) => Number(v) > 0 ? `${Math.round(Number(v)).toLocaleString('zh-CN')} km` : '—';
-                                const fmtEta = (v) => (v === null || v === undefined || !Number.isFinite(Number(v))) ? '—' : `${(Number(v) * 100).toFixed(1)}%`;
-                                const qualityLabels = meta.quality.map(k => gasQualityText[k]).filter(Boolean);
-                                const rows = [
-                                    `<div style="font-weight:600;margin-bottom:4px;">${gasDates[idx] || params[0].axisValue}</div>`,
-                                    `<div>综合油耗（实际）：${fmtFuel(gasTotalValues[idx])}</div>`,
-                                    `<div>CS油耗（实测代理）：${fmtFuel(gasValues[idx])}${meta.csFilled ? '（估算）' : ''}</div>`                                ];
-                                if (csMode === 'manual') {
-                                    rows.push(`<div>综合油耗预测（η=${csDuty.toFixed(2)}）：${fmtFuel(gasForecastValues[idx])}</div>`);
-                                }
-                                rows.push(`<div style="margin-top:4px;border-top:1px solid #E5E7EB;padding-top:4px;">加油量：${Number(meta.liters) > 0 ? Number(meta.liters).toFixed(2) + ' L' : '—'}</div>`);
-                                rows.push(`<div>总里程：${fmtKm(meta.totalDiff)}｜HEV：${fmtKm(meta.hevDiff)}｜EV：${fmtKm(meta.evDiff)}</div>`);
-                                rows.push(`<div>实际CS里程占比 η：${fmtEta(meta.etaActual)}</div>`);
-                                if (meta.csFilled) {
-                                    rows.push(`<div>补全依据：邻近周期 η ${fmtEta(meta.csRefEta)}</div>`);
-                                }
-                                rows.push(`<div>数据质量：${qualityLabels.length ? qualityLabels.join(' / ') : '正常'}</div>`);
-                                return rows.join('');
+                                const fmtNum = (v, digits = 2) => Number(v).toFixed(digits);
+                                const kwhEquivalent = meta.kwhPer100 * KWH_TO_LITER;
+                                return [
+                                    `<div style="font-weight:600;margin-bottom:4px;">${avgEnergyDates[idx] || params[0].axisValue}</div>`,
+                                    `<div>平均能耗：${fmtNum(avgEnergyValues[idx])} L/百公里</div>`,
+                                    `<div>燃油：${fmtNum(meta.fuelPer100)} L/百公里</div>`,
+                                    `<div>电耗：${fmtNum(meta.kwhPer100)} kWh/百公里（等效 ${fmtNum(kwhEquivalent)} L/百公里）</div>`,
+                                    `<div style="margin-top:4px;border-top:1px solid #E5E7EB;padding-top:4px;">累计加油：${fmtNum(meta.liters)} L｜累计电量：${fmtNum(meta.kwh)} kWh（估算 ${fmtNum(meta.estimatedKwh)} kWh）</div>`,
+                                    `<div>累计里程：${Math.round(meta.totalMileage).toLocaleString('zh-CN')} km</div>`,
+                                    `<div>本期加油：${meta.periodLiters > 0 ? fmtNum(meta.periodLiters) + ' L' : '—'}｜本期电量：${meta.periodKwh > 0 ? fmtNum(meta.periodKwh) + ' kWh' : '—'}</div>`,
+                                    `<div>电量口径：${chargeRecordsWithKwh}/${chargeRecordsTotal} 条实测${chargeRecordsEstimated > 0 ? `，${chargeRecordsEstimated} 条按 1.2 元/kWh 估算` : ''}</div>`
+                                ].join('');
                             }
                         },
-                        legend: { ...buildChartLegend(34), data: gasSeries.map(s => s.name) },
-                        grid: { left: '15%', right: '14%', bottom: '12%', top: '34%' },
-                        title: chartTitle(`油耗分析 (${appSettings.fuelUnit})`, {
-                            subtext: gasSubtext,
+                        legend: { ...buildChartLegend(), data: ['平均能耗'] },
+                        grid: { left: '12%', right: '8%', bottom: '12%', top: '34%' },
+                        title: chartTitle('平均能耗 (L/百公里)', {
+                            subtext: avgEnergySubtext,
                             subtextStyle: { fontSize: 10, color: CHART.label }
                         }),
-                        graphic: gasDates.length ? [] : [{
+                        graphic: avgEnergyDates.length ? [] : [{
                             type: 'text',
                             left: 'center',
                             top: 'middle',
                             silent: true,
-                            style: { text: '当前时间范围无有效加油记录', fill: CHART.label, fontSize: 12 }
+                            style: { text: '当前时间范围无有效里程记录', fill: CHART.label, fontSize: 12 }
                         }],
-                        xAxis: { ...commonOptions.xAxis, data: gasDates },
-                        yAxis: [
-                            { ...chartYAxis, name: '综合', nameTextStyle: { color: CHART.label, fontSize: 10 }, min: 0, max: gasAxisMaxWith(wltcCombined, 1.15) },
-                            { ...chartYAxis, name: 'CS/段', nameTextStyle: { color: CHART.label, fontSize: 10 }, min: 0, max: gasAxisMaxWith(wltcCs, 1.10), splitLine: { show: false } }
-                        ],
-                        series: gasSeries
+                        xAxis: { ...commonOptions.xAxis, data: avgEnergyDates },
+                        yAxis: { ...chartYAxis, min: 0, max: avgEnergyAxisMax, name: 'L/100km', nameTextStyle: { color: CHART.label, fontSize: 10 }, axisLabel: { ...chartYAxis.axisLabel, formatter: (v) => Number(v).toFixed(1) } },
+                        series: [{
+                            ...chartPoint,
+                            name: '平均能耗',
+                            type: 'line',
+                            data: avgEnergyValues,
+                            smooth: true,
+                            color: CHART.amber,
+                            lineStyle: { width: 2 },
+                            areaStyle: { opacity: 0.12 },
+                            ...(avgEnergyValues.length ? {
+                                markLine: {
+                                    silent: true,
+                                    symbol: 'none',
+                                    data: [{
+                                        yAxis: 1.98,
+                                        label: refLineLabel('WLTC综合 1.98', 1.98, avgEnergyAxisMax({ max: avgEnergyMaxValue })),
+                                        lineStyle: { color: CHART.slate, type: 'dotted' }
+                                    }]
+                                }
+                            } : {})
+                        }]
                     }, { notMerge: true });
 
                     // 充电成本均值：按当前时间窗内已绘制的数据点计算，随筛选联动
@@ -2459,12 +2271,15 @@
                                 vehicles.value = nextVehicles;
                                 categories.value = data.categories;
                                 records.value = nextRecords;
-                                if (data.settings) Object.assign(appSettings, data.settings);
-                                appSettings.csMode = appSettings.csMode === 'manual' ? 'manual' : 'auto';
-                                const importedCsDuty = Number(appSettings.csDuty);
-                                appSettings.csDuty = Number.isFinite(importedCsDuty)
-                                    ? Math.min(0.60, Math.max(0.05, importedCsDuty))
-                                    : 0.18;
+                                if (data.settings) {
+                                    // 仅导入当前版本仍使用的设置项，兼容旧备份中的 fuelUnit/csMode/csDuty
+                                    if (data.settings.costUnit !== undefined) appSettings.costUnit = data.settings.costUnit;
+                                    if (data.settings.maintKm !== undefined) appSettings.maintKm = data.settings.maintKm;
+                                    if (data.settings.maintMonths !== undefined) appSettings.maintMonths = data.settings.maintMonths;
+                                    if (data.settings.role !== undefined) appSettings.role = data.settings.role;
+                                    if (data.settings.categoryOrderCustom !== undefined) appSettings.categoryOrderCustom = data.settings.categoryOrderCustom;
+                                    if (data.settings.backupIntervalDays !== undefined) appSettings.backupIntervalDays = data.settings.backupIntervalDays;
+                                }
                                 currentVehicleId.value = vehicles.value[0].id;
                                 normalizeSubItems();
                                 migrateLegacyLabels();
@@ -2505,7 +2320,7 @@
                             isCompact.value = compact;
                             updateCharts();
                         }
-                        if(gasChart) gasChart.resize();
+                        if(avgEnergyChart) avgEnergyChart.resize();
                         if(evChart) evChart.resize();
                         if(totalEnergyChart) totalEnergyChart.resize();
                         if(costChart) costChart.resize();
@@ -2519,7 +2334,7 @@
 
                 return {
                     appVersion: APP_VERSION,
-                    activeTab, chartPeriod, selectedChartCategory, appSettings, isCompact, gasActualEta,
+                    activeTab, chartPeriod, selectedChartCategory, appSettings, isCompact,
                     vehicles, currentVehicleId, currentVehicleName, handleVehicleChange, addVehicle, editVehicle, deleteVehicle, vehicleRecordCount,
                     categories, records, activeRecords, form, currentCategory, groupedRecords, hasMileageInfo,
                     filteredCategories, activeCategories, currentPage, pageSize, requiresMileage, showSubCatPie, formatSoc,

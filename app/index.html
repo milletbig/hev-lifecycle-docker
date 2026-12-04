@@ -349,10 +349,10 @@
                             <el-col :span="12" :xs="24" :sm="24" :md="12"><div id="chartTotalEnergy" class="chart-container"></div></el-col>
                         </el-row>
 
-                        <!-- 第 3 行: 区间充电成本 & 油耗分析 -->
+                        <!-- 第 3 行: 区间充电成本 & 平均能耗 -->
                         <el-row :gutter="16" class="chart-row">
                             <el-col :span="12" :xs="24" :sm="24" :md="12"><div id="chartEv" class="chart-container"></div></el-col>
-                            <el-col :span="12" :xs="24" :sm="24" :md="12"><div id="chartGas" class="chart-container"></div></el-col>
+                            <el-col :span="12" :xs="24" :sm="24" :md="12"><div id="chartAvgEnergy" class="chart-container"></div></el-col>
                         </el-row>
 
                         <!-- 第 4 行: 分类支出占比 & 金额走势 -->
@@ -532,16 +532,10 @@
                     <span class="settings-autosave">已自动保存 · {{ lastSavedText }}</span>
                 </div>
                 <el-form label-width="150px" size="default" style="margin-bottom: 30px; max-width: 600px;">
-                    <el-form-item label="能耗/费用单位">
+                    <el-form-item label="费用单位">
                         <el-radio-group v-model="appSettings.costUnit" @change="saveSettings">
                             <el-radio-button label="元/百公里">元/百公里</el-radio-button>
                             <el-radio-button label="元/公里">元/公里</el-radio-button>
-                        </el-radio-group>
-                    </el-form-item>
-                    <el-form-item label="油耗单位">
-                        <el-radio-group v-model="appSettings.fuelUnit" @change="saveSettings">
-                            <el-radio-button label="L/百公里">L/百公里</el-radio-button>
-                            <el-radio-button label="L/公里">L/公里</el-radio-button>
                         </el-radio-group>
                     </el-form-item>
                     <el-form-item label="保养提醒里程(km)">
@@ -549,17 +543,6 @@
                     </el-form-item>
                     <el-form-item label="保养提醒间隔(月)">
                         <el-input-number v-model="appSettings.maintMonths" :min="1" :step="1" @change="saveSettings"></el-input-number>
-                    </el-form-item>
-                    <el-form-item label="CS里程占比 η">
-                        <el-radio-group v-model="appSettings.csMode" @change="saveSettings" style="margin-right: 12px;">
-                            <el-radio-button label="auto">自动</el-radio-button>
-                            <el-radio-button label="manual">手动</el-radio-button>
-                        </el-radio-group>
-                        <el-input-number v-if="appSettings.csMode === 'manual'" v-model="appSettings.csDuty" :min="0.05" :max="0.60" :step="0.01" :precision="2" @change="saveSettings"></el-input-number>
-                        <span v-else style="color: #909399; font-size: 12px;">当前区间实际 η：{{ gasActualEta === null ? '—' : gasActualEta.toFixed(1) + '%' }}</span>
-                        <el-tooltip placement="top" effect="dark" content="η 为 CS（电量保持）模式行驶里程占总里程的比例，η ≈ HEV里程 ÷ 总里程。自动模式按当前统计区间实际值计算；手动模式用于情景预测。η 不参与 CS 油耗本身的计算。">
-                            <span class="help-dot" tabindex="0" aria-label="CS 里程占比说明">?</span>
-                        </el-tooltip>
                     </el-form-item>
                     <el-form-item label="自动备份周期(天)">
                         <el-input-number v-model="appSettings.backupIntervalDays" :min="1" :max="365" :step="1" @change="saveSettings"></el-input-number>
