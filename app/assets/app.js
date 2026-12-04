@@ -1,7 +1,7 @@
         const { createApp, ref, reactive, computed, onMounted, nextTick, watch } = Vue;
 
         // 当前运行版本：与镜像标签、Dockerfile OCI 版本保持一致，设置页展示用
-        const APP_VERSION = '1.4.0';
+        const APP_VERSION = '1.4.1';
 
         const app = createApp({
             setup() {
@@ -11,7 +11,6 @@
                 const selectedChartCategory = ref(''); 
                 
                 const appSettings = reactive({
-                    costUnit: '元/百公里',
                     maintKm: 10000,
                     maintMonths: 12,
                     role: 'admin',
@@ -544,8 +543,7 @@
                         if (parsedSet.role === undefined) parsedSet.role = 'admin';
                         if (parsedSet.categoryOrderCustom === undefined) parsedSet.categoryOrderCustom = false;
                         if (parsedSet.backupIntervalDays === undefined) parsedSet.backupIntervalDays = 7;
-                        // 旧备份可能仍携带 fuelUnit / csMode / csDuty，仅保留当前设置项，避免已废弃字段进入运行时状态
-                        if (parsedSet.costUnit !== undefined) appSettings.costUnit = parsedSet.costUnit;
+                        // 旧备份可能仍携带已废弃的旧版计量设置，仅保留当前设置项
                         appSettings.maintKm = parsedSet.maintKm;
                         appSettings.maintMonths = parsedSet.maintMonths;
                         appSettings.role = parsedSet.role;
@@ -1690,7 +1688,6 @@
                     const KWH_TO_LITER = 0.28;
                     // 充电记录未填写 kWh 时，按 1.2 元/kWh 从充电金额估算，保证历史数据可参与累计
                     const FALLBACK_ELECTRICITY_PRICE = 1.2;
-                    const costMultiplier = appSettings.costUnit === '元/百公里' ? 100 : 1;
                     let chargeRecordsTotal = 0, chargeRecordsWithKwh = 0, chargeRecordsEstimated = 0;
 
                     // 统一按周期（月 / 季度 / 半年 / 年）聚合展示走势图
@@ -1788,14 +1785,14 @@
 
                             if (inWindow && evDiff > 0 && stat.chargeAmt > 0) {
                                 evDates.push(p);
-                                evValues.push(((stat.chargeAmt / evDiff) * costMultiplier).toFixed(2));
+                                evValues.push(((stat.chargeAmt / evDiff) * 100).toFixed(2));
                             }
                             // 分母为绝对总里程 stat.maxTotal，自购车起累计支出 ÷ 自购车起累计总里程
                             if (inWindow && stat.maxTotal > 0) {
                                 costDates.push(p);
-                                costValues.push(((cumulativeTotalCost / stat.maxTotal) * costMultiplier).toFixed(2));
+                                costValues.push(((cumulativeTotalCost / stat.maxTotal) * 100).toFixed(2));
                                 energyDates.push(p);
-                                energyValues.push(((cumulativeEnergyCost / stat.maxTotal) * costMultiplier).toFixed(2));
+                                energyValues.push(((cumulativeEnergyCost / stat.maxTotal) * 100).toFixed(2));
                                 
                                 mileageDates.push(p);
                                 totalMileageValues.push(stat.maxTotal);
@@ -1973,8 +1970,8 @@
                     const avgEnergyMaxValue = avgEnergyValues.reduce((max, v) => Math.max(max, Number(v) || 0), 0);
                     const avgEnergyAxisMax = (value) => {
                         const rawMax = Number(value && value.max);
-                        const base = Math.max(Number.isFinite(rawMax) ? rawMax : 0, 1.98);
-                        // 向上取整到 0.5 的整数倍，避免坐标轴顶部出现 5.8995 这类长小数
+                        const base = Math.max(Number.isFinite(rawMax) ? rawMax : 0, 5.3);
+                        // 向上取整到 0.5 的整数倍，避免坐标轴顶部出现长小数
                         return Math.ceil(base * 1.15 * 2) / 2;
                     };
                     avgEnergyChart.setOption({
@@ -2030,8 +2027,8 @@
                                     silent: true,
                                     symbol: 'none',
                                     data: [{
-                                        yAxis: 1.98,
-                                        label: refLineLabel('WLTC综合 1.98', 1.98, avgEnergyAxisMax({ max: avgEnergyMaxValue })),
+                                        yAxis: 5.3,
+                                        label: refLineLabel('WLTC馈电 5.3', 5.3, avgEnergyAxisMax({ max: avgEnergyMaxValue })),
                                         lineStyle: { color: CHART.slate, type: 'dotted' }
                                     }]
                                 }
@@ -2050,7 +2047,7 @@
                     evChart.setOption({
                         ...commonOptions,
                         legend: { ...buildChartLegend(), data: ['充电成本'] },
-                        title: chartTitle(`区间充电成本 (${appSettings.costUnit})`),
+                        title: chartTitle('区间充电成本 (元/百公里)'),
                         xAxis: { ...commonOptions.xAxis, data: evDates },
                         yAxis: { ...chartYAxis, min: 'dataMin' },
                         series: [{
@@ -2077,7 +2074,7 @@
                     totalEnergyChart.setOption({
                         ...commonOptions,
                         legend: { ...buildChartLegend(), data: ['综合能耗'] },
-                        title: chartTitle(`综合能耗曲线 (${appSettings.costUnit})`),
+                        title: chartTitle('综合能耗曲线 (元/百公里)'),
                         xAxis: { ...commonOptions.xAxis, data: energyDates },
                         yAxis: { ...chartYAxis, min: 'dataMin' },
                         series: [{ ...chartPoint, name: '综合能耗', type: 'line', data: energyValues, smooth: true, color: CHART.blue, areaStyle: { opacity: 0.12 } }]
@@ -2086,7 +2083,7 @@
                     costChart.setOption({
                         ...commonOptions,
                         legend: { ...buildChartLegend(), data: ['综合净费用'] },
-                        title: chartTitle(`综合净费用走势 (${appSettings.costUnit})`),
+                        title: chartTitle('综合净费用走势 (元/百公里)'),
                         xAxis: { ...commonOptions.xAxis, data: costDates },
                         yAxis: { ...chartYAxis },
                         series: [{ ...chartPoint, name: '综合净费用', type: 'line', data: costValues, smooth: true, color: CHART.blue, areaStyle: { opacity: 0.12 } }]
@@ -2272,8 +2269,7 @@
                                 categories.value = data.categories;
                                 records.value = nextRecords;
                                 if (data.settings) {
-                                    // 仅导入当前版本仍使用的设置项，兼容旧备份中的 fuelUnit/csMode/csDuty
-                                    if (data.settings.costUnit !== undefined) appSettings.costUnit = data.settings.costUnit;
+                                    // 仅导入当前版本仍使用的设置项，兼容旧备份中的已废弃字段
                                     if (data.settings.maintKm !== undefined) appSettings.maintKm = data.settings.maintKm;
                                     if (data.settings.maintMonths !== undefined) appSettings.maintMonths = data.settings.maintMonths;
                                     if (data.settings.role !== undefined) appSettings.role = data.settings.role;

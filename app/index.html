@@ -532,12 +532,6 @@
                     <span class="settings-autosave">已自动保存 · {{ lastSavedText }}</span>
                 </div>
                 <el-form label-width="150px" size="default" style="margin-bottom: 30px; max-width: 600px;">
-                    <el-form-item label="费用单位">
-                        <el-radio-group v-model="appSettings.costUnit" @change="saveSettings">
-                            <el-radio-button label="元/百公里">元/百公里</el-radio-button>
-                            <el-radio-button label="元/公里">元/公里</el-radio-button>
-                        </el-radio-group>
-                    </el-form-item>
                     <el-form-item label="保养提醒里程(km)">
                         <el-input-number v-model="appSettings.maintKm" :min="1000" :step="1000" @change="saveSettings"></el-input-number>
                     </el-form-item>
