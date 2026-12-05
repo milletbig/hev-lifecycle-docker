@@ -253,12 +253,12 @@
                             </el-form-item>
 
                             <el-form-item v-if="currentCategory && currentCategory.name === '加油'" label="升数 (L)">
-                                <el-input-number v-model="form.liters" :min="0" :precision="2" :step="1" style="width: 100%;" @focus="selectDefaultNumberOnFocus"></el-input-number>
+                                <el-input-number v-model="form.liters" :min="0" :precision="2" :step="1" style="width: 100%;" inputmode="decimal" @focus="selectDefaultNumberOnFocus"></el-input-number>
                             </el-form-item>
 
                             <el-form-item v-if="currentCategory && currentCategory.name === '充电'" label="电量（kWh）">
                                 <div class="kwh-row">
-                                    <el-input-number v-model="form.kwh" :min="0" :precision="2" :step="1" class="kwh-input" placeholder="选填"></el-input-number>
+                                    <el-input-number v-model="form.kwh" :min="0" :precision="2" :step="1" class="kwh-input" placeholder="选填" inputmode="decimal"></el-input-number>
                                     <el-radio-group v-model="form.kwhSource">
                                         <el-radio-button label="pile">桩端</el-radio-button>
                                         <el-radio-button label="vehicle">车端</el-radio-button>
@@ -295,20 +295,20 @@
                             </template>
 
                             <el-form-item :label="form.recordType === 'income' ? '收入金额(元)' : '支出金额(元)'">
-                                <el-input-number v-model="form.amount" :min="0" :precision="2" :step="10" style="width: 100%;" @focus="selectDefaultNumberOnFocus"></el-input-number>
+                                <el-input-number v-model="form.amount" :min="0" :precision="2" :step="10" style="width: 100%;" inputmode="decimal" @focus="selectDefaultNumberOnFocus"></el-input-number>
                             </el-form-item>
 
                             <template v-if="currentCategory && currentCategory.requireMileage">
                                 <el-form-item label="HEV里程(km)">
-                                    <el-input-number v-model="form.hev" :min="0" :step="10" style="width: 100%;"></el-input-number>
+                                    <el-input-number v-model="form.hev" :min="0" :step="10" style="width: 100%;" inputmode="numeric"></el-input-number>
                                 </el-form-item>
 
                                 <el-form-item label="EV里程(km)">
-                                    <el-input-number v-model="form.ev" :min="0" :step="10" style="width: 100%;"></el-input-number>
+                                    <el-input-number v-model="form.ev" :min="0" :step="10" style="width: 100%;" inputmode="numeric"></el-input-number>
                                 </el-form-item>
 
                                 <el-form-item label="总里程(km)">
-                                    <el-input-number v-model="form.totalMileage" :min="0" :step="10" style="width: 100%;" placeholder="可自动计算或手动输入"></el-input-number>
+                                    <el-input-number v-model="form.totalMileage" :min="0" :step="10" style="width: 100%;" placeholder="可自动计算或手动输入" inputmode="numeric"></el-input-number>
                                 </el-form-item>
                             </template>
 
@@ -856,15 +856,15 @@
                     </el-select>
                 </el-form-item>
                 <el-form-item :label="editForm.recordType === 'income' ? '收入金额(元)' : '支出金额(元)'" required>
-                    <el-input-number v-model="editForm.amount" :min="0" :precision="2" :step="10" style="width: 100%;"></el-input-number>
+                    <el-input-number v-model="editForm.amount" :min="0" :precision="2" :step="10" style="width: 100%;" inputmode="decimal"></el-input-number>
                 </el-form-item>
                 <el-form-item v-if="editForm.categoryName === '加油'" label="升数 (L)">
-                    <el-input-number v-model="editForm.liters" :min="0" :precision="2" :step="1" style="width: 100%;"></el-input-number>
+                    <el-input-number v-model="editForm.liters" :min="0" :precision="2" :step="1" style="width: 100%;" inputmode="decimal"></el-input-number>
                 </el-form-item>
                 <template v-if="editForm.categoryName === '充电'">
                     <el-form-item label="电量（kWh）">
                         <div class="kwh-row">
-                            <el-input-number v-model="editForm.kwh" :min="0" :precision="2" :step="1" class="kwh-input" placeholder="选填"></el-input-number>
+                            <el-input-number v-model="editForm.kwh" :min="0" :precision="2" :step="1" class="kwh-input" placeholder="选填" inputmode="decimal"></el-input-number>
                             <el-radio-group v-model="editForm.kwhSource">
                                 <el-radio-button label="pile">桩端</el-radio-button>
                                 <el-radio-button label="vehicle">车端</el-radio-button>
@@ -884,13 +884,13 @@
                 </template>
                 <template v-if="editForm.categoryName && requiresMileage(editForm.categoryName)">
                     <el-form-item label="总里程">
-                        <el-input-number v-model="editForm.totalMileage" :min="0" :precision="0" :step="1" style="width: 100%;"></el-input-number>
+                        <el-input-number v-model="editForm.totalMileage" :min="0" :precision="0" :step="1" style="width: 100%;" inputmode="numeric"></el-input-number>
                     </el-form-item>
                     <el-form-item label="HEV">
-                        <el-input-number v-model="editForm.hev" :min="0" :precision="0" :step="1" style="width: 100%;"></el-input-number>
+                        <el-input-number v-model="editForm.hev" :min="0" :precision="0" :step="1" style="width: 100%;" inputmode="numeric"></el-input-number>
                     </el-form-item>
                     <el-form-item label="EV">
-                        <el-input-number v-model="editForm.ev" :min="0" :precision="0" :step="1" style="width: 100%;"></el-input-number>
+                        <el-input-number v-model="editForm.ev" :min="0" :precision="0" :step="1" style="width: 100%;" inputmode="numeric"></el-input-number>
                     </el-form-item>
                 </template>
                 <el-form-item label="备注">

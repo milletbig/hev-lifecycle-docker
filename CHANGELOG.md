@@ -1,5 +1,18 @@
 # 开发日志
 
+## v1.4.2 · 2026-12-05
+
+### 移动端输入键盘优化
+
+- 新增记录表单与编辑弹窗中，「支出金额/收入金额」「升数 (L)」「电量（kWh）」补充 `inputmode="decimal"`，移动端聚焦时唤起带小数点的数字键盘。
+- 「HEV 里程」「EV 里程」「总里程」补充 `inputmode="numeric"`，移动端聚焦时唤起纯数字键盘。
+- 仅新增 `el-input-number` 的 `inputmode` 属性，未改动组件类型、精度（precision）、步进（step）、最小值限制、输入校验、聚焦全选逻辑与既有样式；SOC 字段保持原有 `inputmode="numeric"` 不变。
+
+### 版本与验证
+
+- 版本号统一更新为 1.4.2：`app.js` 的 `APP_VERSION`、`docker-compose.yml` 镜像标签、`Dockerfile` OCI 版本标签、README 版本示例与镜像标签说明。
+- 验证结果：`node --check` 通过；移动端视口（390×844，iPhone UA）实测新增表单，金额/升数/电量为 `inputmode="decimal"`，HEV/EV/总里程为 `inputmode="numeric"`，SOC 保持 `numeric`；编辑弹窗（充电、加油记录）对应字段属性一致；金额输入 12.345 失焦后仍格式化为 12.35，升数 40.5 显示 40.50，电量 30.5 显示 30.50，SOC 输入 45.6a 仍按原规则过滤；保存与编辑流程正常，控制台无错误。
+
 ## v1.4.1 · 2026-12-04
 
 ### 平均能耗参考线切换
